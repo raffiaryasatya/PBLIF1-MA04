@@ -151,13 +151,233 @@
       $(id).addEventListener('change', update);
     });
     update();
+    var cari = cariPelanggan();
 
     form.addEventListener('submit', function (e) {
       update();
-      if (!validate(form)) { e.preventDefault(); return; }
+      var cariOk = cari ? cari.cekSebelumKirim() : true;
+      if (!validate(form) || !cariOk) { e.preventDefault(); return; }
       lockSubmit(form);   // lanjut kirim ke pesanan-baru.php
     });
   };
+
+  /* ---------------------------------------- Cari pelanggan lama (pesanan baru) */
+  // Alur: ketik -> tunggu 300 ms -> fetch cari-pelanggan.php -> tampilkan daftar
+  //       -> pilih (klik / Enter) -> isi nama, telepon, alamat.
+  function cariPelanggan() {
+    var input = $('cariPelanggan');
+    if (!input) { return null; }
+    var wrap = $('cariWrap');
+    var list = $('cariHasil');
+    var penanda = $('pelangganLama');
+    var fb = $('cariFb');    // pesan "Pilih pelanggan dari daftar hasil..."
+    var timer = null;        // untuk debounce
+    var request = null;      // AbortController request yang sedang berjalan
+    var hasil = [];          // data pelanggan dari server
+    var aktif = -1;          // indeks hasil yang disorot keyboard
+    var teleponTerpilih = '';
+
+    function tutup() {
+      list.classList.add('d-none');
+      list.replaceChildren();
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+      aktif = -1;
+    }
+
+    function buka() {
+      list.classList.remove('d-none');
+      input.setAttribute('aria-expanded', 'true');
+    }
+
+    // Satu baris pesan (tidak bisa dipilih), misalnya "Pelanggan tidak ditemukan."
+    function pesan(teks) {
+      hasil = [];
+      list.replaceChildren();
+      var div = document.createElement('div');
+      div.className = 'list-group-item text-secondary small';
+      div.textContent = teks;
+      list.appendChild(div);
+      buka();
+    }
+
+    function tampilkan(data) {
+      hasil = data;
+      aktif = -1;
+      list.replaceChildren();
+      if (!data.length) {
+        pesan('Pelanggan tidak ditemukan. Isi data pelanggan baru di bawah.');
+        return;
+      }
+      data.forEach(function (p, i) {
+        // Semua teks diisi dengan textContent (bukan innerHTML) agar aman dari XSS
+        var item = document.createElement('button');
+        item.type = 'button';
+        item.id = 'cariOpsi' + i;
+        item.className = 'list-group-item list-group-item-action';
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', 'false');
+        item.tabIndex = -1;
+        item.dataset.index = i;
+
+        var baris = document.createElement('div');
+        baris.className = 'd-flex justify-content-between gap-2';
+        var nama = document.createElement('span');
+        nama.className = 'cari-nama';
+        nama.textContent = p.nama;
+        var telp = document.createElement('span');
+        telp.textContent = p.telepon;
+        baris.append(nama, telp);
+
+        var ket = document.createElement('div');
+        ket.className = 'cari-ket';
+        ket.textContent = p.jumlah_pesanan + ' pesanan · terakhir ' + p.terakhir_teks;
+
+        item.append(baris, ket);
+        list.appendChild(item);
+      });
+      buka();
+    }
+
+    // Sorot hasil ke-i (dipakai tombol panah atas/bawah)
+    function sorot(i) {
+      var items = list.querySelectorAll('[role="option"]');
+      if (!items.length) { return; }
+      aktif = (i + items.length) % items.length;   // berputar dari bawah ke atas
+      items.forEach(function (el, n) {
+        el.classList.toggle('active', n === aktif);
+        el.setAttribute('aria-selected', n === aktif ? 'true' : 'false');
+      });
+      input.setAttribute('aria-activedescendant', items[aktif].id);
+      items[aktif].scrollIntoView({ block: 'nearest' });
+    }
+
+    function tandaiLama(lama) {
+      penanda.classList.toggle('d-none', !lama);
+    }
+
+    function tampilkanFb(tampil) {
+      fb.classList.toggle('d-none', !tampil);
+    }
+
+    // Isi field pelanggan dari hasil yang dipilih
+    function pilih(i) {
+      var p = hasil[i];
+      if (!p) { return; }
+      ['nama', 'telepon', 'alamat'].forEach(function (id) {
+        var el = $(id);
+        el.value = p[id];
+        el.setCustomValidity('');          // field kini terisi => tanda merah hilang
+        el.classList.remove('is-invalid');
+      });
+      teleponTerpilih = p.telepon;
+      input.value = '';
+      tampilkanFb(false);
+      tutup();
+      tandaiLama(true);
+      $('berat').focus();   // data pelanggan sudah lengkap, lanjut ke berat cucian
+    }
+
+    function cari() {
+      var q = input.value.trim();
+      if (request) { request.abort(); }   // batalkan permintaan lama yang belum selesai
+      if (q.length < 2) { tutup(); return; }
+
+      request = new AbortController();
+      // Path relatif: cari-pelanggan.php ada di folder yang sama dengan pesanan-baru.php
+      fetch('cari-pelanggan.php?q=' + encodeURIComponent(q), {
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+        signal: request.signal
+      })
+        .then(function (res) {
+          if (!res.ok) { throw new Error('HTTP ' + res.status); }
+          return res.json();
+        })
+        .then(function (data) {
+          if (!Array.isArray(data)) { throw new Error('format salah'); }
+          tampilkan(data);
+        })
+        .catch(function (err) {
+          if (err.name === 'AbortError') { return; }   // sengaja dibatalkan, abaikan
+          pesan('Gagal memuat data pelanggan.');
+        });
+    }
+
+    // Debounce: request baru dikirim 300 ms setelah petugas berhenti mengetik
+    input.addEventListener('input', function () {
+      clearTimeout(timer);
+      if (request) { request.abort(); }   // jawaban lama tidak boleh menimpa status baru
+      tampilkanFb(false);
+      if (input.value.trim().length < 2) {
+        tutup();
+        return;
+      }
+      pesan('Mencari...');               // status selama menunggu jawaban server
+      timer = setTimeout(cari, 300);
+    });
+
+    input.addEventListener('keydown', function (e) {
+      var terbuka = !list.classList.contains('d-none');
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (terbuka) { sorot(aktif + 1); }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (terbuka) { sorot(aktif - 1); }
+      } else if (e.key === 'Enter') {
+        // Enter di kotak cari TIDAK boleh mengirim form pesanan.
+        // Pilih hasil yang disorot, atau hasil pertama; kalau tidak ada hasil, tidak terjadi apa-apa.
+        e.preventDefault();
+        if (terbuka && hasil.length) { pilih(aktif >= 0 ? aktif : 0); }
+      } else if (e.key === 'Escape') {
+        if (terbuka) { e.preventDefault(); tutup(); }
+      }
+    });
+
+    // Klik salah satu hasil
+    list.addEventListener('click', function (e) {
+      var item = e.target.closest('[role="option"]');
+      if (item) { pilih(Number(item.dataset.index)); }
+    });
+
+    // Klik di luar kotak cari menutup daftar
+    document.addEventListener('click', function (e) {
+      if (!wrap.contains(e.target)) { tutup(); }
+    });
+
+    // Tombol "Pelanggan baru": kosongkan isian pelanggan
+    $('pelangganBaru').addEventListener('click', function () {
+      ['nama', 'telepon', 'alamat'].forEach(function (id) { $(id).value = ''; });
+      teleponTerpilih = '';
+      tandaiLama(false);
+      $('nama').focus();
+    });
+
+    // Telepon diubah manual => bukan lagi pelanggan yang tadi dipilih
+    $('telepon').addEventListener('input', function () {
+      if (teleponTerpilih && this.value !== teleponTerpilih) {
+        teleponTerpilih = '';
+        tandaiLama(false);
+      }
+    });
+
+    // Petugas mulai mengisi data pelanggan baru secara manual => pesan peringatan disembunyikan
+    ['nama', 'telepon', 'alamat'].forEach(function (id) {
+      $(id).addEventListener('input', function () { tampilkanFb(false); });
+    });
+
+    return {
+      // Dipanggil saat form dikirim. Kotak cari berisi teks tapi field pelanggan masih kosong
+      // => petugas mungkin lupa memilih hasil, tampilkan pesan di bawah kotak cari.
+      cekSebelumKirim: function () {
+        var kosong = ['nama', 'telepon', 'alamat'].some(function (id) { return $(id).value.trim() === ''; });
+        var bermasalah = input.value.trim() !== '' && kosong;
+        tampilkanFb(bermasalah);
+        return !bermasalah;
+      }
+    };
+  }
 
   /* ----------------------------------------------------- Daftar pesanan */
   pages['daftar-pesanan'] = function () {

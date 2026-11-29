@@ -166,6 +166,33 @@ require __DIR__ . '/includes/header.php';
         <div class="card section-card mb-4"><div class="card-body">
           <h2 class="section-title">Data pelanggan</h2>
           <p class="section-sub">Isi data pelanggan yang menyerahkan cucian. Tanda * wajib diisi. Pelanggan lama dikenali dari nomor telepon.</p>
+
+          <!-- Cari pelanggan lama: hasil diambil app.js dari cari-pelanggan.php (JSON).
+               Input ini sengaja TANPA name dan TANPA required: tidak ikut terkirim ke server
+               dan tidak ikut divalidasi form (class cari-input menghapus tanda hijau/merah). -->
+          <div class="mb-3">
+            <label for="cariPelanggan" class="form-label">Cari pelanggan lama</label>
+            <div class="position-relative" id="cariWrap">
+              <div class="input-group">
+                <span class="input-group-text"><i class="bi bi-search"></i></span>
+                <input type="search" class="form-control cari-input" id="cariPelanggan" placeholder="Ketik nama atau nomor telepon" maxlength="100" autocomplete="off"
+                       role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="cariHasil" aria-describedby="cariFb">
+              </div>
+              <!-- Wadah status: "Mencari...", daftar hasil, "tidak ditemukan", atau "gagal" -->
+              <div class="list-group cari-hasil d-none" id="cariHasil" role="listbox" aria-label="Hasil pencarian pelanggan" aria-live="polite"></div>
+            </div>
+            <div class="text-danger small mt-1 d-none" id="cariFb" role="alert">Pilih pelanggan dari daftar hasil, atau isi data pelanggan baru.</div>
+            <div class="form-text">Minimal 2 karakter. Tekan Enter atau klik hasil untuk mengisi data pelanggan secara otomatis.</div>
+          </div>
+
+          <!-- Penanda muncul setelah petugas memilih pelanggan dari hasil pencarian -->
+          <div class="d-none mb-3" id="pelangganLama">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <span class="st st-dicuci"><i class="bi bi-person-check me-1"></i>Pelanggan lama</span>
+              <button type="button" class="btn btn-outline-secondary btn-sm" id="pelangganBaru"><i class="bi bi-person-plus me-1"></i>Pelanggan baru</button>
+            </div>
+          </div>
+
           <div class="row g-3">
             <div class="col-md-6">
               <label for="nama" class="form-label">Nama pelanggan *</label>

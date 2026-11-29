@@ -154,6 +154,29 @@ a:focus-visible, button:focus-visible, .btn:focus-visible, .chip:focus-visible,
 .link-action { font-weight: 600; text-decoration: none; }
 .link-action:hover { text-decoration: underline; }
 
+/* ---------- Cari pelanggan lama (pesanan baru) ---------- */
+.cari-hasil {
+  position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 1000;
+  max-height: 320px; overflow-y: auto;
+  border-radius: 10px; box-shadow: 0 12px 32px rgba(37, 106, 235, .12);
+  --bs-list-group-active-bg: var(--tint);
+  --bs-list-group-active-border-color: var(--border);
+  --bs-list-group-active-color: var(--blue-dark);
+}
+.cari-hasil .list-group-item { padding: .6rem .9rem; }
+.cari-hasil .cari-nama { font-weight: 600; }
+.cari-hasil .cari-ket { color: var(--muted); font-size: .8rem; }
+.cari-hasil .list-group-item.active .cari-ket { color: var(--blue-dark); }
+/* Kotak cari bukan bagian data pesanan: jangan beri tanda hijau/merah saat form divalidasi */
+.was-validated .form-control.cari-input:valid,
+.was-validated .form-control.cari-input:invalid {
+  border-color: var(--bs-border-color); background-image: none; padding-right: .75rem;
+}
+.was-validated .form-control.cari-input:valid:focus,
+.was-validated .form-control.cari-input:invalid:focus {
+  border-color: var(--blue-light); box-shadow: 0 0 0 .25rem rgba(37, 106, 235, .15);
+}
+
 /* ---------- Badges ---------- */
 .st { display: inline-block; padding: .22rem .65rem; border-radius: 999px; font-size: .76rem; font-weight: 600; white-space: nowrap; }
 .st-diterima { background: #E8EEF9; color: #3B4B72; }

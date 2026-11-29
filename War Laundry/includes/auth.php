@@ -25,6 +25,14 @@ function dashboard_url(string $peran): string
     return $peran === 'pemilik' ? 'dashboard-pemilik.php' : 'dashboard-petugas.php';
 }
 
+/** Cek ulang ke database: akun masih ada dan masih aktif? */
+function akun_aktif(int $id): bool
+{
+    $stmt = db()->prepare('SELECT aktif FROM users WHERE id = ?');
+    $stmt->execute([$id]);
+    return (int) $stmt->fetchColumn() === 1;
+}
+
 /** Wajib login. Akun yang dinonaktifkan pemilik langsung dikeluarkan. */
 function wajib_login(): array
 {
@@ -34,10 +42,7 @@ function wajib_login(): array
         redirect('login.php');
     }
 
-    // Cek ulang ke database: akun masih ada dan masih aktif?
-    $stmt = db()->prepare('SELECT aktif FROM users WHERE id = ?');
-    $stmt->execute([$user['id']]);
-    if ((int) $stmt->fetchColumn() !== 1) {
+    if (!akun_aktif($user['id'])) {
         $_SESSION = [];
         session_regenerate_id(true);
         set_flash('danger', 'Akun Anda sudah tidak aktif.');
