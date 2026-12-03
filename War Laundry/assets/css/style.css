@@ -240,3 +240,8 @@ a:focus-visible, button:focus-visible, .btn:focus-visible, .chip:focus-visible,
   .print-area { position: absolute; left: 0; top: 0; width: 100%; }
   .card { box-shadow: none; }
 }
+
+/* ---------- Warna Dasar Dashboard Petugas ---------- */
+body[data-page="dashboard-petugas"] {
+    background-color: #c8ddf7;
+}
