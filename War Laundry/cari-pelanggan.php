@@ -1,14 +1,11 @@
 <?php
 // Cari pelanggan lama (yang sudah pernah memesan) untuk halaman Pesanan Baru.
-// Dipanggil oleh app.js dengan fetch, hasilnya JSON:
-//   cari-pelanggan.php?q=dewi  =>  [{"id":2,"nama":"Dewi Lestari",...}, ...]
 require_once __DIR__ . '/includes/auth.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');               // data pelanggan tidak disimpan di cache browser
 header('X-Content-Type-Options: nosniff');
 
-/** Kirim JSON lalu hentikan skrip. */
 function kirim_json($data, int $kode = 200): void
 {
     http_response_code($kode);
@@ -16,8 +13,6 @@ function kirim_json($data, int $kode = 200): void
     exit;
 }
 
-// Halaman ini dipanggil lewat fetch, jadi tidak dialihkan ke login.php (seperti wajib_peran),
-// melainkan dibalas kode error + JSON. Aturannya sama: harus login, akun aktif, peran petugas.
 $user = user_login();
 if (!$user || !akun_aktif($user['id'])) {
     kirim_json(['error' => 'Silakan masuk terlebih dahulu.'], 401);
