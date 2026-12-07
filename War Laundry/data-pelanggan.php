@@ -1,6 +1,6 @@
 
 <?php
-// Data Pelanggan: menampilkan seluruh pelanggan, pencarian, dan pagination.
+// Data Pelanggan: menampilkan, mencari, mengubah, dan menghapus pelanggan.
 require_once __DIR__ . '/includes/auth.php';
 
 $user = wajib_peran('petugas');
@@ -8,11 +8,117 @@ $pdo  = db();
 
 const PELANGGAN_PER_HALAMAN = 10;
 
+$pesan = '';
+$jenis_pesan = 'success';
+
+// Proses ubah dan hapus pelanggan
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    cek_csrf();
+
+    $aksi = $_POST['aksi'] ?? '';
+    $id   = (int) ($_POST['id'] ?? 0);
+
+    if ($id <= 0) {
+        header('Location: data-pelanggan.php?pesan=id_invalid');
+        exit;
+    }
+
+    if ($aksi === 'ubah') {
+        $nama    = trim($_POST['nama'] ?? '');
+        $telepon = trim($_POST['telepon'] ?? '');
+        $alamat  = trim($_POST['alamat'] ?? '');
+
+        if ($nama === '' || $telepon === '' || $alamat === '') {
+            header('Location: data-pelanggan.php?ubah=' . $id . '&pesan=kosong');
+            exit;
+        }
+
+        try {
+            $stmt = $pdo->prepare(
+                'UPDATE pelanggan
+                 SET nama = ?, telepon = ?, alamat = ?
+                 WHERE id = ?'
+            );
+            $stmt->execute([$nama, $telepon, $alamat, $id]);
+
+            header('Location: data-pelanggan.php?pesan=ubah_berhasil');
+            exit;
+
+        } catch (PDOException $e) {
+            header('Location: data-pelanggan.php?ubah=' . $id . '&pesan=telepon_duplikat');
+            exit;
+        }
+    }
+
+    if ($aksi === 'hapus') {
+        $stmt = $pdo->prepare(
+            'SELECT COUNT(*) FROM pesanan WHERE pelanggan_id = ?'
+        );
+        $stmt->execute([$id]);
+        $jumlah_pesanan = (int) $stmt->fetchColumn();
+
+        if ($jumlah_pesanan > 0) {
+            header('Location: data-pelanggan.php?pesan=hapus_ditolak');
+            exit;
+        }
+
+        $stmt = $pdo->prepare(
+            'DELETE FROM pelanggan WHERE id = ?'
+        );
+        $stmt->execute([$id]);
+
+        header('Location: data-pelanggan.php?pesan=hapus_berhasil');
+        exit;
+    }
+}
+
+// Pesan pemberitahuan
+switch ($_GET['pesan'] ?? '') {
+    case 'ubah_berhasil':
+        $pesan = 'Data pelanggan berhasil diperbarui.';
+        break;
+    case 'hapus_berhasil':
+        $pesan = 'Data pelanggan berhasil dihapus.';
+        break;
+    case 'hapus_ditolak':
+        $pesan = 'Pelanggan tidak dapat dihapus karena sudah memiliki pesanan.';
+        $jenis_pesan = 'warning';
+        break;
+    case 'kosong':
+        $pesan = 'Semua kolom wajib diisi.';
+        $jenis_pesan = 'danger';
+        break;
+    case 'telepon_duplikat':
+        $pesan = 'Nomor telepon sudah digunakan pelanggan lain.';
+        $jenis_pesan = 'danger';
+        break;
+    case 'id_invalid':
+        $pesan = 'Data pelanggan tidak valid.';
+        $jenis_pesan = 'danger';
+        break;
+}
+
+// Mengambil data pelanggan yang akan diubah
+$ubah_id = max(0, (int) ($_GET['ubah'] ?? 0));
+$data_ubah = null;
+
+if ($ubah_id > 0) {
+    $stmt = $pdo->prepare(
+        'SELECT id, nama, telepon, alamat
+         FROM pelanggan WHERE id = ?'
+    );
+    $stmt->execute([$ubah_id]);
+    $data_ubah = $stmt->fetch();
+
+    if (!$data_ubah) {
+        $ubah_id = 0;
+    }
+}
+
 // Membaca pencarian dari URL
 $cari = trim(input_get('cari'));
 $hal  = max(1, (int) input_get('hal'));
 
-// Menyiapkan kondisi pencarian
 $where  = '';
 $params = [];
 
@@ -22,12 +128,12 @@ if ($cari !== '') {
     $params = [$pola, $pola, $pola];
 }
 
-// Menghitung seluruh pelanggan sesuai pencarian
+// Menghitung pelanggan sesuai pencarian
 $stmt = $pdo->prepare("SELECT COUNT(*) FROM pelanggan" . $where);
 $stmt->execute($params);
 $jumlah = (int) $stmt->fetchColumn();
 
-// Menghitung ringkasan pelanggan
+// Ringkasan pelanggan
 $total_pelanggan = (int) $pdo->query(
     'SELECT COUNT(*) FROM pelanggan'
 )->fetchColumn();
@@ -61,7 +167,7 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $daftar = $stmt->fetchAll();
 
-// Membuat URL pagination dengan pencarian yang sama
+// URL pagination
 function url_pelanggan_hal(int $nomor): string
 {
     global $cari;
@@ -94,9 +200,56 @@ require __DIR__ . '/includes/header.php';
   </a>
 </div>
 
+<?php if ($pesan !== ''): ?>
+<div class="alert alert-<?= e($jenis_pesan) ?> alert-dismissible fade show" role="alert">
+  <?= e($pesan) ?>
+  <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+</div>
+<?php endif; ?>
+
+<!-- Form ubah pelanggan -->
+<?php if ($data_ubah): ?>
+<div class="card section-card mb-4">
+  <div class="card-body">
+    <h2 class="section-title">Ubah Data Pelanggan</h2>
+    <p class="section-sub">Perbarui informasi pelanggan di bawah ini.</p>
+
+    <form method="post" action="data-pelanggan.php">
+      <?= csrf_field() ?>
+      <input type="hidden" name="aksi" value="ubah">
+      <input type="hidden" name="id" value="<?= (int) $data_ubah['id'] ?>">
+
+      <div class="mb-3">
+        <label class="form-label">Nama pelanggan</label>
+        <input type="text" name="nama" class="form-control"
+               value="<?= e($data_ubah['nama']) ?>" required>
+      </div>
+
+      <div class="mb-3">
+        <label class="form-label">Nomor telepon</label>
+        <input type="text" name="telepon" class="form-control"
+               value="<?= e($data_ubah['telepon']) ?>" required>
+      </div>
+
+      <div class="mb-3">
+        <label class="form-label">Alamat</label>
+        <textarea name="alamat" class="form-control" rows="3" required><?= e($data_ubah['alamat']) ?></textarea>
+      </div>
+
+      <button type="submit" class="btn btn-primary">
+        <i class="bi bi-save me-1"></i>Simpan Perubahan
+      </button>
+
+      <a href="data-pelanggan.php" class="btn btn-outline-secondary">
+        Batal
+      </a>
+    </form>
+  </div>
+</div>
+<?php endif; ?>
+
 <!-- Ringkasan pelanggan -->
 <div class="row g-3 mb-4">
-
   <div class="col-md-4">
     <div class="card stat-card h-100">
       <div class="card-body">
@@ -126,13 +279,11 @@ require __DIR__ . '/includes/header.php';
       </div>
     </div>
   </div>
-
 </div>
 
 <!-- Pencarian dan daftar pelanggan -->
 <div class="card section-card mb-4">
   <div class="card-body">
-
     <h2 class="section-title">Daftar pelanggan</h2>
     <p class="section-sub">
       Cari pelanggan berdasarkan nama, nomor telepon, atau alamat.
@@ -141,13 +292,9 @@ require __DIR__ . '/includes/header.php';
     <form method="get" action="data-pelanggan.php" class="mb-3">
       <div class="row g-2">
         <div class="col-md-9">
-          <input
-            type="search"
-            class="form-control"
-            name="cari"
-            placeholder="Cari nama, nomor telepon, atau alamat..."
-            value="<?= e($cari) ?>"
-          >
+          <input type="search" class="form-control" name="cari"
+                 placeholder="Cari nama, nomor telepon, atau alamat..."
+                 value="<?= e($cari) ?>">
         </div>
         <div class="col-md-3 d-flex gap-2">
           <button type="submit" class="btn btn-primary flex-grow-1">
@@ -174,6 +321,7 @@ require __DIR__ . '/includes/header.php';
             <th>Alamat</th>
             <th>Jumlah pesanan</th>
             <th>Tanggal terdaftar</th>
+            <th>Aksi</th>
           </tr>
         </thead>
 
@@ -186,12 +334,31 @@ require __DIR__ . '/includes/header.php';
             <td><?= e($p['alamat']) ?></td>
             <td><?= (int) $p['jumlah_pesanan'] ?> pesanan</td>
             <td><?= e(tanggal_pendek($p['created_at'])) ?></td>
+            <td>
+              <div class="d-flex gap-1">
+                <a href="data-pelanggan.php?ubah=<?= (int) $p['id'] ?>"
+                   class="btn btn-sm btn-warning">
+                  <i class="bi bi-pencil-square"></i> Ubah
+                </a>
+
+                <form method="post" action="data-pelanggan.php"
+                      onsubmit="return confirm('Yakin ingin menghapus pelanggan ini?')">
+                  <?= csrf_field() ?>
+                  <input type="hidden" name="aksi" value="hapus">
+                  <input type="hidden" name="id" value="<?= (int) $p['id'] ?>">
+
+                  <button type="submit" class="btn btn-sm btn-danger">
+                    <i class="bi bi-trash"></i> Hapus
+                  </button>
+                </form>
+              </div>
+            </td>
           </tr>
           <?php endforeach; ?>
 
           <?php if (!$daftar): ?>
           <tr>
-            <td colspan="6" class="text-center text-secondary py-4">
+            <td colspan="7" class="text-center text-secondary py-4">
               Data pelanggan tidak ditemukan.
             </td>
           </tr>
@@ -212,7 +379,6 @@ require __DIR__ . '/includes/header.php';
       </span>
 
       <ul class="pagination pagination-sm mb-0">
-
         <?php if ($hal > 1): ?>
         <li class="page-item">
           <a class="page-link" href="<?= e(url_pelanggan_hal($hal - 1)) ?>">
@@ -250,11 +416,9 @@ require __DIR__ . '/includes/header.php';
           <span class="page-link">Berikutnya</span>
         </li>
         <?php endif; ?>
-
       </ul>
     </nav>
     <?php endif; ?>
-
   </div>
 </div>
 
