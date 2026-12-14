@@ -35,8 +35,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Validasi alamat
     if ($alamat === '') {
         $errors[] = 'Alamat pelanggan wajib diisi.';
-    } elseif (mb_strlen($alamat) > 255) {
-        $errors[] = 'Alamat maksimal 255 karakter.';
+    } elseif (mb_strlen($alamat) > 200) {
+        $errors[] = 'Alamat maksimal 200 karakter.';
     }
 
     // Periksa nomor telepon yang sudah terdaftar
@@ -143,7 +143,7 @@ require __DIR__ . '/includes/header.php';
           id="alamat"
           name="alamat"
           rows="3"
-          maxlength="255"
+          maxlength="200"
           placeholder="Masukkan alamat lengkap pelanggan"
           required
         ><?= e($alamat) ?></textarea>
