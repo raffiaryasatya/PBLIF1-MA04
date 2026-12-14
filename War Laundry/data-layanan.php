@@ -220,9 +220,10 @@ require __DIR__ . '/includes/header.php';
             <td><?= badge_aktif($l['aktif']) ?></td>
             <td>
               <a
-                href="pengaturan.php?layanan=<?= (int) $l['id'] ?>"
+                href="ubah-layanan.php?id=<?= (int) $l['id'] ?>"
                 class="link-action"
-              >Ubah</a>
+                >Ubah
+              </a>
 
               <span class="text-secondary mx-1">|</span>
 
