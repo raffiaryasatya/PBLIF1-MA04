@@ -1,77 +1,41 @@
 <?php
-// Laporan Pemilik: filter periode (GET), pemasukan dari tanggal bayar,
-// jumlah pesanan dari tanggal masuk.
+// Laporan Pemilik: jenis laporan Harian / Mingguan / Bulanan / Rentang tanggal (GET).
+// Pemasukan dihitung dari tanggal bayar, jumlah pesanan dari tanggal masuk.
+// Perhitungan periode & query ada di includes/laporan-data.php (dipakai juga oleh export Excel).
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/laporan-data.php';
 $user = wajib_peran('pemilik');
 $pdo  = db();
 
-$hari_ini = date('Y-m-d');
-$mulai    = input_get('mulai') ?: $hari_ini;
-$akhir    = input_get('akhir') ?: $hari_ini;
+$periode = periode_laporan($_GET);
+if (!$periode['valid']) {
+    set_flash('danger', 'Periode tidak valid, laporan ditampilkan untuk hari ini.');
+}
+$jenis = $periode['jenis'];
+$mulai = $periode['mulai'];
+$akhir = $periode['akhir'];
+$nilai = $periode['nilai'];
+$periode_label = $periode['label'];
 
-// Validasi periode; jika salah kembali ke hari ini
-if (!tanggal_valid($mulai) || !tanggal_valid($akhir) || $mulai > $akhir) {
-    set_flash('danger', 'Periode tidak valid. Tanggal akhir tidak boleh sebelum tanggal mulai.');
-    redirect('laporan.php');
+$data         = data_laporan($pdo, $mulai, $akhir);
+$bayar        = $data['bayar'];
+$pemasukan    = $data['pemasukan'];
+$jumlah_bayar = $data['jumlah_bayar'];
+$ps           = $data['ps'];
+$transaksi    = $data['transaksi'];
+
+// Rincian per hari hanya untuk laporan mingguan & bulanan
+$pakai_rincian = in_array($jenis, ['mingguan', 'bulanan'], true);
+$harian        = $data['harian'];
+$total_harian  = ['pesanan' => 0, 'berat' => 0.0, 'tagihan' => 0, 'pemasukan' => 0];
+foreach ($harian as $h) {
+    foreach ($total_harian as $k => $_) {
+        $total_harian[$k] += $h[$k];
+    }
 }
 
-$periode_label = $mulai === $akhir
-    ? tanggal_indo($mulai)
-    : tanggal_indo($mulai) . ' – ' . tanggal_indo($akhir);
-
-/* ------------------------------------------- Pemasukan (tanggal pembayaran) */
-$stmt = $pdo->prepare('SELECT metode, COUNT(*) AS jumlah, SUM(nominal) AS nominal FROM pembayaran
-                       WHERE DATE(created_at) BETWEEN ? AND ? GROUP BY metode');
-$stmt->execute([$mulai, $akhir]);
-$bayar = ['tunai' => 0, 'transfer' => 0];
-$jumlah_bayar = 0;
-foreach ($stmt->fetchAll() as $r) {
-    $bayar[$r['metode']] = (int) $r['nominal'];
-    $jumlah_bayar += (int) $r['jumlah'];
-}
-$pemasukan = $bayar['tunai'] + $bayar['transfer'];
-
-/* -------------------------------------------- Pesanan (tanggal masuk) */
-$stmt = $pdo->prepare("SELECT COUNT(*) AS jumlah,
-                              COALESCE(SUM(berat), 0) AS berat,
-                              COALESCE(SUM(total), 0) AS total,
-                              COALESCE(SUM(status <> 'selesai'), 0) AS aktif,
-                              COALESCE(SUM(status = 'selesai'), 0) AS selesai,
-                              COALESCE(SUM(dibayar >= total), 0) AS lunas,
-                              COALESCE(SUM(CASE WHEN dibayar >= total THEN total ELSE 0 END), 0) AS total_lunas,
-                              COALESCE(SUM(dibayar < total), 0) AS belum,
-                              COALESCE(SUM(CASE WHEN dibayar < total THEN total ELSE 0 END), 0) AS total_belum,
-                              COALESCE(SUM(total - dibayar), 0) AS sisa
-                       FROM pesanan WHERE DATE(created_at) BETWEEN ? AND ?");
-$stmt->execute([$mulai, $akhir]);
-$ps = $stmt->fetch();
-
-/* ------------------------------ Tabel transaksi: pembayaran + pesanan tanpa bayar */
-// a) setiap pembayaran dalam periode
-$stmt = $pdo->prepare('SELECT p.kode, pl.nama, b.created_at AS waktu, p.total, b.nominal, b.metode, p.dibayar
-                       FROM pembayaran b
-                       JOIN pesanan p ON p.id = b.pesanan_id
-                       JOIN pelanggan pl ON pl.id = p.pelanggan_id
-                       WHERE DATE(b.created_at) BETWEEN ? AND ?');
-$stmt->execute([$mulai, $akhir]);
-$transaksi = $stmt->fetchAll();
-
-// b) pesanan yang masuk dalam periode tetapi belum ada pembayaran di periode ini
-$stmt = $pdo->prepare('SELECT p.kode, pl.nama, NULL AS waktu, p.total, 0 AS nominal, NULL AS metode, p.dibayar
-                       FROM pesanan p
-                       JOIN pelanggan pl ON pl.id = p.pelanggan_id
-                       WHERE DATE(p.created_at) BETWEEN ? AND ?
-                       AND NOT EXISTS (SELECT 1 FROM pembayaran b WHERE b.pesanan_id = p.id
-                                       AND DATE(b.created_at) BETWEEN ? AND ?)');
-$stmt->execute([$mulai, $akhir, $mulai, $akhir]);
-$transaksi = array_merge($transaksi, $stmt->fetchAll());
-
-// Urutkan: kode terbaru di atas, lalu waktu bayar
-usort($transaksi, function ($a, $b) {
-    return [$b['kode'], $a['waktu']] <=> [$a['kode'], $b['waktu']];
-});
-
-$ada_data = $transaksi !== [];
+$url_excel = 'export-laporan.php?' . http_build_query($periode['param']);
+$ada_data  = $transaksi !== [];
 
 $judul   = 'Laporan';
 $halaman = 'laporan';
@@ -81,27 +45,54 @@ require __DIR__ . '/includes/header.php';
     <div class="page-head d-flex justify-content-between align-items-start flex-wrap gap-3">
       <div>
         <h1 class="page-title">Laporan Pemilik</h1>
-        <p class="page-sub">Laporan penerimaan dan ringkasan pesanan &middot; Periode <span id="periodeLabel"><?= e($periode_label) ?></span></p>
+        <p class="page-sub">Laporan <?= e(strtolower(JENIS_LAPORAN[$jenis])) ?> penerimaan dan ringkasan pesanan &middot; Periode <span id="periodeLabel"><?= e($periode_label) ?></span></p>
       </div>
-      <button type="button" class="btn btn-primary no-print" id="cetakLaporan"><i class="bi bi-printer me-1"></i>Cetak laporan</button>
+      <div class="d-flex flex-wrap gap-2 no-print">
+        <a class="btn btn-outline-primary" id="unduhExcel" href="<?= e($url_excel) ?>"><i class="bi bi-file-earmark-excel me-1"></i>Unduh Excel</a>
+        <button type="button" class="btn btn-primary" id="cetakLaporan"><i class="bi bi-printer me-1"></i>Cetak laporan</button>
+      </div>
     </div>
     <div class="card section-card mb-4 no-print"><div class="card-body">
       <h2 class="section-title">Filter periode</h2>
-      <p class="section-sub">Pemasukan mengikuti tanggal pembayaran; jumlah pesanan mengikuti tanggal masuk.</p>
-      <form id="periodeForm" class="row g-3 align-items-end needs-validation" method="get" action="laporan.php" novalidate>
-        <div class="col-md-4">
-          <label for="tglMulai" class="form-label">Tanggal mulai</label>
-          <input type="date" class="form-control" id="tglMulai" name="mulai" value="<?= e($mulai) ?>" required>
-          <div class="invalid-feedback">Tanggal mulai wajib diisi.</div>
+      <p class="section-sub">Pemasukan mengikuti tanggal pembayaran; jumlah pesanan mengikuti tanggal masuk. Laporan mingguan dihitung Senin sampai Minggu.</p>
+      <form id="periodeForm" class="needs-validation" method="get" action="laporan.php" novalidate>
+        <input type="hidden" name="jenis" id="jenisInput" value="<?= e($jenis) ?>">
+        <div class="d-flex flex-wrap gap-2 mb-3" role="group" aria-label="Jenis laporan">
+<?php foreach (JENIS_LAPORAN as $kunci => $label_jenis): ?>
+          <button type="button" class="chip<?= $jenis === $kunci ? ' active' : '' ?>" data-jenis-chip="<?= e($kunci) ?>" aria-pressed="<?= $jenis === $kunci ? 'true' : 'false' ?>"><?= e($label_jenis) ?></button>
+<?php endforeach; ?>
         </div>
-        <div class="col-md-4">
-          <label for="tglAkhir" class="form-label">Tanggal akhir</label>
-          <input type="date" class="form-control" id="tglAkhir" name="akhir" value="<?= e($akhir) ?>" required>
-          <div class="invalid-feedback" id="akhirFb">Tanggal akhir wajib diisi.</div>
-        </div>
-        <div class="col-md-4 d-flex gap-2">
-          <button type="submit" class="btn btn-primary">Tampilkan</button>
-          <button type="button" class="btn btn-outline-secondary" id="resetPeriode">Atur ulang</button>
+        <div class="row g-3 align-items-end">
+          <!-- Hanya kelompok isian jenis yang aktif yang ditampilkan & dikirim (lainnya disabled) -->
+          <div class="col-md-4" data-jenis-grup="harian"<?= $jenis === 'harian' ? '' : ' hidden' ?>>
+            <label for="tglHarian" class="form-label">Tanggal</label>
+            <input type="date" class="form-control" id="tglHarian" name="tanggal" value="<?= e($nilai['tanggal']) ?>" required<?= $jenis === 'harian' ? '' : ' disabled' ?>>
+            <div class="invalid-feedback">Pilih tanggal laporan.</div>
+          </div>
+          <div class="col-md-4" data-jenis-grup="mingguan"<?= $jenis === 'mingguan' ? '' : ' hidden' ?>>
+            <label for="mingguInput" class="form-label">Minggu (Senin–Minggu)</label>
+            <input type="week" class="form-control" id="mingguInput" name="minggu" value="<?= e($nilai['minggu']) ?>" placeholder="2026-W50" required<?= $jenis === 'mingguan' ? '' : ' disabled' ?>>
+            <div class="invalid-feedback">Pilih minggu laporan.</div>
+          </div>
+          <div class="col-md-4" data-jenis-grup="bulanan"<?= $jenis === 'bulanan' ? '' : ' hidden' ?>>
+            <label for="bulanInput" class="form-label">Bulan</label>
+            <input type="month" class="form-control" id="bulanInput" name="bulan" value="<?= e($nilai['bulan']) ?>" placeholder="2026-12" required<?= $jenis === 'bulanan' ? '' : ' disabled' ?>>
+            <div class="invalid-feedback">Pilih bulan dan tahun laporan.</div>
+          </div>
+          <div class="col-md-4" data-jenis-grup="rentang"<?= $jenis === 'rentang' ? '' : ' hidden' ?>>
+            <label for="tglMulai" class="form-label">Tanggal mulai</label>
+            <input type="date" class="form-control" id="tglMulai" name="mulai" value="<?= e($nilai['mulai']) ?>" required<?= $jenis === 'rentang' ? '' : ' disabled' ?>>
+            <div class="invalid-feedback">Tanggal mulai wajib diisi.</div>
+          </div>
+          <div class="col-md-4" data-jenis-grup="rentang"<?= $jenis === 'rentang' ? '' : ' hidden' ?>>
+            <label for="tglAkhir" class="form-label">Tanggal akhir</label>
+            <input type="date" class="form-control" id="tglAkhir" name="akhir" value="<?= e($nilai['akhir']) ?>" required<?= $jenis === 'rentang' ? '' : ' disabled' ?>>
+            <div class="invalid-feedback" id="akhirFb">Tanggal akhir wajib diisi.</div>
+          </div>
+          <div class="col-md-4 d-flex gap-2">
+            <button type="submit" class="btn btn-primary">Tampilkan</button>
+            <button type="button" class="btn btn-outline-secondary" id="resetPeriode">Atur ulang</button>
+          </div>
         </div>
       </form>
     </div></div>
@@ -117,6 +108,24 @@ require __DIR__ . '/includes/header.php';
         <div class="col-md-4"><div class="card stat-card h-100"><div class="card-body">
           <div class="stat-label">Sisa tagihan</div><div class="stat-value"><?= e(rupiah($ps['sisa'])) ?></div><div class="stat-sub"><?= (int) $ps['belum'] ?> pesanan belum lunas</div></div></div></div>
       </div>
+
+<?php if ($pakai_rincian): ?>
+      <div class="card section-card mb-4"><div class="card-body">
+        <h2 class="section-title">Rincian per hari</h2>
+        <p class="section-sub">Pesanan masuk, berat, dan tagihan menurut tanggal masuk; pemasukan menurut tanggal pembayaran.</p>
+        <div class="table-responsive">
+          <table class="table table-hover align-middle app-table" id="rincianHarian">
+            <thead><tr><th>Tanggal</th><th class="text-end">Pesanan masuk</th><th class="text-end">Berat (kg)</th><th class="text-end">Total tagihan</th><th class="text-end">Pemasukan</th></tr></thead>
+            <tbody>
+<?php foreach ($harian as $h): ?>
+<tr<?= $h['pesanan'] === 0 && $h['pemasukan'] === 0 ? ' class="text-secondary"' : '' ?>><td><?= e(tanggal_indo($h['tanggal'], false, true)) ?></td><td class="text-end"><?= $h['pesanan'] ?></td><td class="text-end"><?= e(format_kg($h['berat'])) ?></td><td class="text-end"><?= e(rupiah($h['tagihan'])) ?></td><td class="text-end"><?= e(rupiah($h['pemasukan'])) ?></td></tr>
+<?php endforeach; ?>
+            </tbody>
+            <tfoot><tr class="fw-semibold"><td>Total</td><td class="text-end"><?= $total_harian['pesanan'] ?></td><td class="text-end"><?= e(format_kg($total_harian['berat'])) ?></td><td class="text-end"><?= e(rupiah($total_harian['tagihan'])) ?></td><td class="text-end"><?= e(rupiah($total_harian['pemasukan'])) ?></td></tr></tfoot>
+          </table>
+        </div>
+      </div></div>
+<?php endif; ?>
 
       <div class="card section-card mb-4"><div class="card-body">
         <h2 class="section-title">Transaksi dan pembayaran</h2>
