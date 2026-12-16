@@ -1,8 +1,9 @@
 <?php
-// Fungsi bersama untuk laporan.php dan export-laporan.php:
+// Fungsi bersama untuk laporan.php, export-laporan.php (Excel), dan export-laporan-pdf.php (PDF):
 //   1. periode_laporan() : ubah parameter GET (jenis, tanggal, minggu, bulan, mulai, akhir)
 //                          menjadi tanggal mulai & akhir + label yang ramah dibaca.
 //   2. data_laporan()    : semua angka laporan untuk periode itu (query PDO prepared).
+//   3. laporan_lengkap() : SATU SUMBER DATA siap pakai (ringkasan, rincian, transaksi, per layanan).
 // Aturan: pemasukan dihitung dari tanggal PEMBAYARAN, jumlah pesanan dari tanggal MASUK.
 
 const JENIS_LAPORAN = [
@@ -254,4 +255,108 @@ function rekap_layanan(PDO $pdo, string $mulai, string $akhir): array
                            ORDER BY l.id');
     $stmt->execute([$mulai, $akhir]);
     return $stmt->fetchAll();
+}
+
+/** Rincian per hari dipakai untuk mingguan, bulanan, dan rentang lebih dari 1 hari. */
+function pakai_rincian_harian(array $periode): bool
+{
+    return in_array($periode['jenis'], ['mingguan', 'bulanan'], true)
+        || ($periode['jenis'] === 'rentang' && $periode['mulai'] !== $periode['akhir']);
+}
+
+/**
+ * SATU SUMBER DATA untuk halaman laporan, export Excel, dan export PDF.
+ * $periode adalah hasil periode_laporan($_GET). Semua angka & baris tabel disiapkan di sini,
+ * sehingga ketiga tampilan selalu menampilkan angka yang sama.
+ *
+ * Hasil (array):
+ *   periode, jenis_label        : info periode ("Harian", "Mingguan", ...)
+ *   ringkasan                   : pemasukan, tunai, transfer, jumlah_pesanan, berat, tagihan, sisa
+ *   ps, bayar, jumlah_bayar     : angka mentah ringkasan (dipakai kartu di halaman)
+ *   transaksi                   : baris tabel "Transaksi dan pembayaran" di halaman
+ *   pakai_rincian, harian, total_harian
+ *   pesanan, total_pesanan      : daftar pesanan masuk (sheet/tabel "Transaksi" di Excel & PDF)
+ *   layanan, total_layanan      : rekap per layanan
+ *   ada_data                    : false jika tidak ada pesanan maupun pembayaran
+ */
+function laporan_lengkap(PDO $pdo, array $periode): array
+{
+    $mulai = $periode['mulai'];
+    $akhir = $periode['akhir'];
+    $data  = data_laporan($pdo, $mulai, $akhir);
+    $ps    = $data['ps'];
+
+    $ringkasan = [
+        'pemasukan'      => (int) $data['pemasukan'],
+        'tunai'          => (int) $data['bayar']['tunai'],
+        'transfer'       => (int) $data['bayar']['transfer'],
+        'jumlah_pesanan' => (int) $ps['jumlah'],
+        'berat'          => (float) $ps['berat'],
+        'tagihan'        => (int) $ps['total'],
+        'sisa'           => (int) $ps['sisa'],
+    ];
+
+    // Rincian per hari + baris total
+    $total_harian = ['pesanan' => 0, 'berat' => 0.0, 'tagihan' => 0, 'pemasukan' => 0];
+    foreach ($data['harian'] as $h) {
+        foreach ($total_harian as $k => $_) {
+            $total_harian[$k] += $h[$k];
+        }
+    }
+
+    // Daftar pesanan masuk (sudah dirapikan: angka bertipe angka, sisa & status bayar dihitung)
+    $pesanan = [];
+    $total_pesanan = ['berat' => 0.0, 'total' => 0, 'dibayar' => 0, 'sisa' => 0];
+    foreach (pesanan_periode($pdo, $mulai, $akhir) as $p) {
+        $total   = (int) $p['total'];
+        $dibayar = (int) $p['dibayar'];
+        $baris = [
+            'kode'          => $p['kode'],
+            'created_at'    => $p['created_at'],
+            'pelanggan'     => $p['pelanggan'],
+            'layanan'       => $p['layanan'],
+            'berat'         => (float) $p['berat'],
+            'tarif'         => (int) $p['tarif'],
+            'total'         => $total,
+            'dibayar'       => $dibayar,
+            'sisa'          => max(0, $total - $dibayar),
+            'metode'        => $p['metode'] ? ucwords($p['metode']) : '–',
+            'status_bayar'  => $dibayar >= $total ? 'Lunas' : 'Belum lunas',
+            'status_proses' => label_status($p['status']),
+        ];
+        $pesanan[] = $baris;
+        foreach ($total_pesanan as $k => $_) {
+            $total_pesanan[$k] += $baris[$k];
+        }
+    }
+
+    // Rekap per layanan + baris total
+    $layanan = [];
+    $total_layanan = ['jumlah' => 0, 'berat' => 0.0, 'total' => 0];
+    foreach (rekap_layanan($pdo, $mulai, $akhir) as $l) {
+        $baris = ['nama' => $l['nama'], 'jumlah' => (int) $l['jumlah'],
+                  'berat' => (float) $l['berat'], 'total' => (int) $l['total']];
+        $layanan[] = $baris;
+        foreach ($total_layanan as $k => $_) {
+            $total_layanan[$k] += $baris[$k];
+        }
+    }
+
+    return [
+        'periode'       => $periode,
+        'jenis_label'   => JENIS_LAPORAN[$periode['jenis']],
+        'ringkasan'     => $ringkasan,
+        'ps'            => $ps,
+        'bayar'         => $data['bayar'],
+        'jumlah_bayar'  => $data['jumlah_bayar'],
+        'transaksi'     => $data['transaksi'],
+        'pakai_rincian' => pakai_rincian_harian($periode),
+        'harian'        => $data['harian'],
+        'total_harian'  => $total_harian,
+        'pesanan'       => $pesanan,
+        'total_pesanan' => $total_pesanan,
+        'layanan'       => $layanan,
+        'total_layanan' => $total_layanan,
+        'ada_data'      => $data['transaksi'] !== [],
+    ];
 }

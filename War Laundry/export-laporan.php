@@ -18,9 +18,10 @@ $pdo     = db();
 $periode = periode_laporan($_GET);
 $mulai   = $periode['mulai'];
 $akhir   = $periode['akhir'];
-$data    = data_laporan($pdo, $mulai, $akhir);
-$ps      = $data['ps'];
-$jenis   = JENIS_LAPORAN[$periode['jenis']];
+// Satu sumber data yang sama dengan halaman laporan & PDF (includes/laporan-data.php)
+$laporan = laporan_lengkap($pdo, $periode);
+$r       = $laporan['ringkasan'];
+$jenis   = $laporan['jenis_label'];
 
 /* ------------------------------------------------------------ Sheet Ringkasan */
 $ringkasan = [
@@ -34,13 +35,13 @@ $ringkasan = [
     ['Waktu cetak', ['v' => XlsxSederhana::tanggalExcel(date('Y-m-d H:i:s')), 's' => 'tanggal_jam']],
     [],
     [['v' => 'Uraian', 's' => 'header'], ['v' => 'Nilai', 's' => 'header']],
-    ['Total pemasukan',      ['v' => $data['pemasukan'], 's' => 'rupiah']],
-    ['Pemasukan tunai',      ['v' => $data['bayar']['tunai'], 's' => 'rupiah']],
-    ['Pemasukan transfer',   ['v' => $data['bayar']['transfer'], 's' => 'rupiah']],
-    ['Jumlah pesanan masuk', ['v' => (int) $ps['jumlah'], 's' => 'angka']],
-    ['Total berat (kg)',     ['v' => (float) $ps['berat'], 's' => 'kg']],
-    ['Total tagihan',        ['v' => (int) $ps['total'], 's' => 'rupiah']],
-    ['Sisa tagihan',         ['v' => (int) $ps['sisa'], 's' => 'rupiah']],
+    ['Total pemasukan',      ['v' => $r['pemasukan'], 's' => 'rupiah']],
+    ['Pemasukan tunai',      ['v' => $r['tunai'], 's' => 'rupiah']],
+    ['Pemasukan transfer',   ['v' => $r['transfer'], 's' => 'rupiah']],
+    ['Jumlah pesanan masuk', ['v' => $r['jumlah_pesanan'], 's' => 'angka']],
+    ['Total berat (kg)',     ['v' => $r['berat'], 's' => 'kg']],
+    ['Total tagihan',        ['v' => $r['tagihan'], 's' => 'rupiah']],
+    ['Sisa tagihan',         ['v' => $r['sisa'], 's' => 'rupiah']],
     [],
     [['v' => 'Pemasukan dihitung dari tanggal pembayaran; jumlah pesanan dari tanggal masuk.', 's' => 'miring']],
 ];
@@ -48,16 +49,15 @@ $ringkasan = [
 $excel = new XlsxSederhana();
 $excel->tambahSheet('Ringkasan', $ringkasan, [26, 34]);
 
-/* ------------------------------------- Sheet Rincian Harian (mingguan & bulanan) */
-if (in_array($periode['jenis'], ['mingguan', 'bulanan'], true)) {
+/* ---------------------- Sheet Rincian Harian (mingguan, bulanan, rentang > 1 hari) */
+if ($laporan['pakai_rincian']) {
     $baris = [
         [['v' => 'Rincian per hari – ' . $periode['label'], 's' => 'judul']],
         [],
         array_map(function ($j) { return ['v' => $j, 's' => 'header']; },
             ['Tanggal', 'Hari', 'Pesanan masuk', 'Berat (kg)', 'Total tagihan', 'Pemasukan']),
     ];
-    $tot = ['pesanan' => 0, 'berat' => 0.0, 'tagihan' => 0, 'pemasukan' => 0];
-    foreach ($data['harian'] as $h) {
+    foreach ($laporan['harian'] as $h) {
         $baris[] = [
             ['v' => XlsxSederhana::tanggalExcel($h['tanggal']), 's' => 'tanggal'],
             NAMA_HARI[(int) date('w', strtotime($h['tanggal']))],
@@ -66,10 +66,8 @@ if (in_array($periode['jenis'], ['mingguan', 'bulanan'], true)) {
             ['v' => $h['tagihan'], 's' => 'rupiah'],
             ['v' => $h['pemasukan'], 's' => 'rupiah'],
         ];
-        foreach ($tot as $k => $_) {
-            $tot[$k] += $h[$k];
-        }
     }
+    $tot = $laporan['total_harian'];
     $baris[] = [
         ['v' => 'Total', 's' => 'total'], ['v' => '', 's' => 'total'],
         ['v' => $tot['pesanan'], 's' => 'total_angka'],
@@ -88,32 +86,26 @@ $baris = [
         ['No. pesanan', 'Tanggal masuk', 'Pelanggan', 'Layanan', 'Berat (kg)', 'Tarif/kg',
          'Total tagihan', 'Sudah dibayar', 'Sisa', 'Metode pembayaran', 'Status bayar', 'Status proses']),
 ];
-$tot = ['berat' => 0.0, 'total' => 0, 'dibayar' => 0, 'sisa' => 0];
-foreach (pesanan_periode($pdo, $mulai, $akhir) as $p) {
-    $total   = (int) $p['total'];
-    $dibayar = (int) $p['dibayar'];
+foreach ($laporan['pesanan'] as $p) {
     $baris[] = [
         $p['kode'],
         ['v' => XlsxSederhana::tanggalExcel($p['created_at']), 's' => 'tanggal_jam'],
         $p['pelanggan'],
         $p['layanan'],
-        ['v' => (float) $p['berat'], 's' => 'kg'],
-        ['v' => (int) $p['tarif'], 's' => 'rupiah'],
-        ['v' => $total, 's' => 'rupiah'],
-        ['v' => $dibayar, 's' => 'rupiah'],
-        ['v' => max(0, $total - $dibayar), 's' => 'rupiah'],
-        $p['metode'] ? ucwords($p['metode']) : '–',
-        $dibayar >= $total ? 'Lunas' : 'Belum lunas',
-        label_status($p['status']),
+        ['v' => $p['berat'], 's' => 'kg'],
+        ['v' => $p['tarif'], 's' => 'rupiah'],
+        ['v' => $p['total'], 's' => 'rupiah'],
+        ['v' => $p['dibayar'], 's' => 'rupiah'],
+        ['v' => $p['sisa'], 's' => 'rupiah'],
+        $p['metode'],
+        $p['status_bayar'],
+        $p['status_proses'],
     ];
-    $tot['berat']   += (float) $p['berat'];
-    $tot['total']   += $total;
-    $tot['dibayar'] += $dibayar;
-    $tot['sisa']    += max(0, $total - $dibayar);
 }
-if (count($baris) === 3) {
+if ($laporan['pesanan'] === []) {
     $baris[] = [['v' => 'Tidak ada pesanan masuk pada periode ini.', 's' => 'miring']];
 } else {
+    $tot = $laporan['total_pesanan'];
     $baris[] = [
         ['v' => 'Total', 's' => 'total'], ['v' => '', 's' => 'total'], ['v' => '', 's' => 'total'], ['v' => '', 's' => 'total'],
         ['v' => $tot['berat'], 's' => 'total_kg'], ['v' => '', 's' => 'total'],
@@ -132,18 +124,15 @@ $baris = [
     array_map(function ($j) { return ['v' => $j, 's' => 'header']; },
         ['Layanan', 'Jumlah pesanan', 'Total berat (kg)', 'Total tagihan']),
 ];
-$tot = ['jumlah' => 0, 'berat' => 0.0, 'total' => 0];
-foreach (rekap_layanan($pdo, $mulai, $akhir) as $l) {
+foreach ($laporan['layanan'] as $l) {
     $baris[] = [
         $l['nama'],
-        ['v' => (int) $l['jumlah'], 's' => 'angka'],
-        ['v' => (float) $l['berat'], 's' => 'kg'],
-        ['v' => (int) $l['total'], 's' => 'rupiah'],
+        ['v' => $l['jumlah'], 's' => 'angka'],
+        ['v' => $l['berat'], 's' => 'kg'],
+        ['v' => $l['total'], 's' => 'rupiah'],
     ];
-    $tot['jumlah'] += (int) $l['jumlah'];
-    $tot['berat']  += (float) $l['berat'];
-    $tot['total']  += (int) $l['total'];
 }
+$tot = $laporan['total_layanan'];
 $baris[] = [
     ['v' => 'Total', 's' => 'total'],
     ['v' => $tot['jumlah'], 's' => 'total_angka'],

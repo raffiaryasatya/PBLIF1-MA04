@@ -1,7 +1,7 @@
 <?php
 // Laporan Pemilik: jenis laporan Harian / Mingguan / Bulanan / Rentang tanggal (GET).
 // Pemasukan dihitung dari tanggal bayar, jumlah pesanan dari tanggal masuk.
-// Perhitungan periode & query ada di includes/laporan-data.php (dipakai juga oleh export Excel).
+// Perhitungan periode & query ada di includes/laporan-data.php (dipakai juga oleh export Excel & PDF).
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/laporan-data.php';
 $user = wajib_peran('pemilik');
@@ -17,25 +17,22 @@ $akhir = $periode['akhir'];
 $nilai = $periode['nilai'];
 $periode_label = $periode['label'];
 
-$data         = data_laporan($pdo, $mulai, $akhir);
-$bayar        = $data['bayar'];
-$pemasukan    = $data['pemasukan'];
-$jumlah_bayar = $data['jumlah_bayar'];
-$ps           = $data['ps'];
-$transaksi    = $data['transaksi'];
+// Satu sumber data yang sama dengan export Excel & PDF (includes/laporan-data.php)
+$laporan      = laporan_lengkap($pdo, $periode);
+$bayar        = $laporan['bayar'];
+$pemasukan    = $laporan['ringkasan']['pemasukan'];
+$jumlah_bayar = $laporan['jumlah_bayar'];
+$ps           = $laporan['ps'];
+$transaksi    = $laporan['transaksi'];
 
-// Rincian per hari hanya untuk laporan mingguan & bulanan
-$pakai_rincian = in_array($jenis, ['mingguan', 'bulanan'], true);
-$harian        = $data['harian'];
-$total_harian  = ['pesanan' => 0, 'berat' => 0.0, 'tagihan' => 0, 'pemasukan' => 0];
-foreach ($harian as $h) {
-    foreach ($total_harian as $k => $_) {
-        $total_harian[$k] += $h[$k];
-    }
-}
+// Rincian per hari untuk laporan mingguan, bulanan, dan rentang lebih dari 1 hari
+$pakai_rincian = $laporan['pakai_rincian'];
+$harian        = $laporan['harian'];
+$total_harian  = $laporan['total_harian'];
 
 $url_excel = 'export-laporan.php?' . http_build_query($periode['param']);
-$ada_data  = $transaksi !== [];
+$url_pdf   = 'export-laporan-pdf.php?' . http_build_query($periode['param']);
+$ada_data  = $laporan['ada_data'];
 
 $judul   = 'Laporan';
 $halaman = 'laporan';
@@ -49,6 +46,7 @@ require __DIR__ . '/includes/header.php';
       </div>
       <div class="d-flex flex-wrap gap-2 no-print">
         <a class="btn btn-outline-primary" id="unduhExcel" href="<?= e($url_excel) ?>"><i class="bi bi-file-earmark-excel me-1"></i>Unduh Excel</a>
+        <a class="btn btn-outline-primary" id="unduhPdf" href="<?= e($url_pdf) ?>"><i class="bi bi-file-earmark-pdf me-1"></i>Unduh PDF</a>
         <button type="button" class="btn btn-primary" id="cetakLaporan"><i class="bi bi-printer me-1"></i>Cetak laporan</button>
       </div>
     </div>
