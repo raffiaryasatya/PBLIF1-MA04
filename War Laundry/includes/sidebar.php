@@ -6,9 +6,12 @@ $menu_aktif = $menu_aktif ?? $halaman;
 $daftar_menu = [
     'petugas' => [
         'dashboard-petugas' => ['bi-speedometer2', 'Dashboard'],
+        'data-pelanggan'    => ['bi-people', 'Data pelanggan'],
+        'data-layanan'      => ['bi-tags', 'Data layanan'],
         'pesanan-baru'      => ['bi-plus-circle', 'Pesanan baru'],
         'daftar-pesanan'    => ['bi-list-check', 'Daftar pesanan'],
     ],
+    'data-layanan' => ['bi-tags', 'Data layanan'],
     'pemilik' => [
         'dashboard-pemilik' => ['bi-speedometer2', 'Dashboard'],
         'laporan'           => ['bi-bar-chart-line', 'Laporan'],
