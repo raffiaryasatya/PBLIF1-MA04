@@ -440,9 +440,29 @@
     var mulai = $('tglMulai');
     var akhir = $('tglAkhir');
 
+    // Chip jenis laporan: tampilkan isian yang sesuai, isian lain disembunyikan
+    // dan di-disable agar tidak ikut terkirim di URL.
+    function pilihJenis(jenis) {
+      $('jenisInput').value = jenis;
+      document.querySelectorAll('[data-jenis-chip]').forEach(function (c) {
+        var aktif = c.dataset.jenisChip === jenis;
+        c.classList.toggle('active', aktif);
+        c.setAttribute('aria-pressed', aktif ? 'true' : 'false');
+      });
+      document.querySelectorAll('[data-jenis-grup]').forEach(function (g) {
+        var tampil = g.dataset.jenisGrup === jenis;
+        g.hidden = !tampil;
+        g.querySelectorAll('input').forEach(function (i) { i.disabled = !tampil; });
+      });
+      form.classList.remove('was-validated');
+    }
+    document.querySelectorAll('[data-jenis-chip]').forEach(function (c) {
+      c.addEventListener('click', function () { pilihJenis(c.dataset.jenisChip); });
+    });
+
     form.addEventListener('submit', function (e) {
       akhir.setCustomValidity('');
-      if (mulai.value && akhir.value && mulai.value > akhir.value) {
+      if (!akhir.disabled && mulai.value && akhir.value && mulai.value > akhir.value) {
         $('akhirFb').textContent = 'Tanggal akhir tidak boleh sebelum tanggal mulai.';
         akhir.setCustomValidity('urutan');
       }
