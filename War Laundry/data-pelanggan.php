@@ -1,4 +1,3 @@
-
 <?php
 // Data Pelanggan: menampilkan, mencari, mengubah, dan menghapus pelanggan.
 require_once __DIR__ . '/includes/auth.php';

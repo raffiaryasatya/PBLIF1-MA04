@@ -8,7 +8,7 @@
   --white: #F9FAFB;
   --accent: #F9BF24;
 
-  --bg: #F3F6FC;
+  --bg: #c8ddf7;
   --surface: #FFFFFF;
   --text: #1F2937;
   --muted: #6B7280;
@@ -239,9 +239,4 @@ a:focus-visible, button:focus-visible, .btn:focus-visible, .chip:focus-visible,
   .print-area, .print-area * { visibility: visible; }
   .print-area { position: absolute; left: 0; top: 0; width: 100%; }
   .card { box-shadow: none; }
-}
-
-/* ---------- Warna Dasar Dashboard Petugas ---------- */
-body[data-page="dashboard-petugas"] {
-    background-color: #c8ddf7;
 }
